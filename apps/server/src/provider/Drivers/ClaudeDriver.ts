@@ -112,6 +112,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     environment,
     enabled,
     usageAccess = Effect.succeed(false),
+    unofficialEndpointAccess = Effect.succeed(false),
     config,
   }) {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -229,6 +230,21 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       modelRoutes.route,
     );
 
+    // Reset credits read Claude's sign-in (usage access) and send it to an undocumented Anthropic
+    // endpoint (unofficial endpoints), so they need both grants. Checked again after the read so a
+    // grant revoked mid-request publishes no credits.
+    const resetCreditsAllowed = Effect.zipWith(
+      usageAccess,
+      unofficialEndpointAccess,
+      (usage, unofficial) => usage && unofficial,
+    );
+    const readResetCredits = Effect.fn("ClaudeDriver.readResetCredits")(function* (
+      version: string,
+    ) {
+      if (!(yield* resetCreditsAllowed)) return undefined;
+      const credits = yield* ClaudeResetCredits.readClaudeResetCredits(configDir, version);
+      return (yield* resetCreditsAllowed) ? credits : undefined;
+    });
     // The organization ID comes from Claude's sign-in file, which T3 reads only with usage access.
     const readOrganizationId = usageAccess.pipe(
       Effect.flatMap((allowed) =>
@@ -313,14 +329,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
               stateDir,
               catalog,
               scopedLimitNames,
-              // Reset credits need Claude's sign-in token, which T3 reads only with usage access.
               (version) =>
-                usageAccess.pipe(
-                  Effect.flatMap((allowed) =>
-                    allowed
-                      ? ClaudeResetCredits.readClaudeResetCredits(configDir, version)
-                      : Effect.undefined,
-                  ),
+                readResetCredits(version).pipe(
                   Effect.provideService(HttpClient.HttpClient, httpClient),
                   Effect.provideService(FileSystem.FileSystem, fileSystem),
                   Effect.provideService(Path.Path, path),
@@ -348,15 +358,25 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       const current = yield* readCurrentSnapshot;
       const version = current?.version ?? undefined;
       const checkedAt = DateTime.formatIso(yield* DateTime.now);
+      // A failed probe keeps the last limits, so drop credits from them once access is revoked.
+      // Another account's limits are never kept.
+      const probeFailed = Effect.fn("ClaudeDriver.probeFailed")(function* (
+        switchedAccount: boolean,
+      ) {
+        const kept = current?.usageLimits;
+        if (!switchedAccount && kept?.resetCredits && !(yield* resetCreditsAllowed)) {
+          const { resetCredits: _revoked, ...limits } = kept;
+          return limits;
+        }
+        return makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed" });
+      });
       const probed = yield* probeClaudeCapabilities(
         effectiveConfig,
         processEnv,
         stateDir,
         "usageOnly",
       ).pipe(Effect.result);
-      if (probed._tag === "Failure") {
-        return makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed" });
-      }
+      if (probed._tag === "Failure") return yield* probeFailed(false);
       const capabilities = probed.success;
       const usesSavedOAuth =
         Boolean(capabilities.subscriptionType) &&
@@ -383,7 +403,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       }
       if (!capabilities.usage) {
         return {
-          usageLimits: makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed" }),
+          usageLimits: yield* probeFailed(switchedAccount),
           ...(auth ? { auth } : {}),
         };
       }
@@ -391,10 +411,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         response: capabilities.usage,
         checkedAt: capabilities.usageCheckedAt ?? checkedAt,
       });
-      // Reset credits need Claude's sign-in token, which T3 reads only with usage access.
       const resetCredits =
-        usesSavedOAuth && !usageLimits.unavailable && version && (yield* usageAccess)
-          ? yield* ClaudeResetCredits.readClaudeResetCredits(configDir, version)
+        usesSavedOAuth && !usageLimits.unavailable && version
+          ? yield* readResetCredits(version)
           : undefined;
       return {
         usageLimits: resetCredits ? { ...usageLimits, resetCredits } : usageLimits,
@@ -483,14 +502,19 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         const version = current.version;
         return yield* resetCreditCoordinator.redeem(
           configDir,
+          // Checked inside the account lock so a redemption queued before revocation sends nothing.
           (requestId) =>
-            ClaudeResetCredits.consumeClaudeResetCredit({
-              configDir,
-              accountConfigPath,
-              version,
-              grantId,
-              requestId,
-            }),
+            Effect.flatMap(resetCreditsAllowed, (allowed) =>
+              allowed
+                ? ClaudeResetCredits.consumeClaudeResetCredit({
+                    configDir,
+                    accountConfigPath,
+                    version,
+                    grantId,
+                    requestId,
+                  })
+                : Effect.succeed("noCredit" as const),
+            ),
           ClaudeResetCredits.isSettledClaudeResetCreditFailure,
         );
       },

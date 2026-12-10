@@ -67,7 +67,7 @@ import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { ProviderAccentColorPicker } from "./ProviderAccentColorPicker";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { PROVIDER_PRESENTATION } from "../usage/usageProviders";
-import { UsageAccessReads } from "../usage/UsageAccessReads";
+import { UsageAccessReads, unofficialEndpointsDescription } from "../usage/UsageAccessReads";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
 import { AcpSessionManagementSection } from "./AcpSessionManagementSection";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
@@ -1007,6 +1007,12 @@ export function ProviderInstanceCard({
   );
   const updateUsageAccess = (allowed: boolean) =>
     onUpdate({ ...instance, usageAccess: allowed ? "allowed" : "denied" });
+  const unofficialEndpoints = unofficialEndpointsDescription(instance.driver);
+  // The server also needs usage access to read the sign-in these endpoints send.
+  const unofficialEndpointsOn =
+    instance.usageAccess === "allowed" && instance.unofficialEndpointAccess === "allowed";
+  const updateUnofficialEndpointAccess = (allowed: boolean) =>
+    onUpdate({ ...instance, unofficialEndpointAccess: allowed ? "allowed" : "denied" });
 
   const updateAccentColor = (value: string) => {
     const normalized = normalizeProviderAccentColor(value);
@@ -1473,6 +1479,20 @@ export function ProviderInstanceCard({
                 disabled={readOnly}
                 onCheckedChange={(checked) => updateUsageAccess(Boolean(checked))}
                 aria-label={gt`Usage access for ${{ provider: displayName }}`}
+              />
+            }
+          />
+        ) : null}
+        {unofficialEndpoints ? (
+          <SettingsRow
+            title={gt`Unofficial endpoints`}
+            description={unofficialEndpoints}
+            control={
+              <Switch
+                checked={unofficialEndpointsOn}
+                disabled={readOnly || instance.usageAccess !== "allowed"}
+                onCheckedChange={(checked) => updateUnofficialEndpointAccess(Boolean(checked))}
+                aria-label={gt`Unofficial endpoints for ${{ provider: displayName }}`}
               />
             }
           />

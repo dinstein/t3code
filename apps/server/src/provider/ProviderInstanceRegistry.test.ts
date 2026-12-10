@@ -609,7 +609,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
 
   const makeClaudeResetRegistry = (
     claim: { result: string; usageFailsAfterClaim: boolean },
-    usageAccess: "allowed" | undefined,
+    access: Pick<ProviderInstanceConfig, "usageAccess" | "unofficialEndpointAccess">,
   ) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -651,7 +651,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       const entry: ProviderInstanceConfig = {
         driver: ProviderDriverKind.make("claudeAgent"),
         enabled: true,
-        ...(usageAccess === undefined ? {} : { usageAccess }),
+        ...access,
         environment: [
           { name: "T3_CLAUDE_RESET_MARKER", value: marker, sensitive: false },
           ...(claim.usageFailsAfterClaim
@@ -668,12 +668,15 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         drivers: [ClaudeDriver],
         configMap: { [instanceId]: entry },
       }).pipe(Effect.provideService(HttpClient.HttpClient, client));
-      return { registry, mutator, instanceId, entry, usageReads: () => usageReads };
+      return { registry, mutator, instanceId, entry, marker, usageReads: () => usageReads };
     });
 
   const redeemClaudeReset = (claim: { result: string; usageFailsAfterClaim: boolean }) =>
     Effect.gen(function* () {
-      const { registry, instanceId } = yield* makeClaudeResetRegistry(claim, "allowed");
+      const { registry, instanceId } = yield* makeClaudeResetRegistry(claim, {
+        usageAccess: "allowed",
+        unofficialEndpointAccess: "allowed",
+      });
       const instance = yield* registry.getInstance(instanceId);
       expect(instance).toBeDefined();
       const before = yield* instance!.snapshot.refresh;
@@ -688,13 +691,11 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     );
 
   it.live.skipIf(windowsHost)(
-    "reads Claude's sign-in for its organization and reset credits only once usage access is allowed",
+    "reads Claude's organization with usage access and its reset credits only with both switches",
     () =>
       Effect.gen(function* () {
-        const { registry, mutator, instanceId, entry, usageReads } = yield* makeClaudeResetRegistry(
-          { result: "reset", usageFailsAfterClaim: false },
-          undefined,
-        );
+        const { registry, mutator, instanceId, entry, marker, usageReads } =
+          yield* makeClaudeResetRegistry({ result: "reset", usageFailsAfterClaim: false }, {});
         const instance = yield* registry.getInstance(instanceId);
         const before = yield* instance!.snapshot.refresh;
         expect(before.usageLimits?.windows[0]?.usedPercent).toBe(100);
@@ -709,12 +710,41 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         expect(limitsOnly.auth.workspaceId).toBeUndefined();
         expect(usageReads()).toBe(0);
 
+        // Reset credits read the sign-in, so the unofficial switch alone reads nothing.
+        yield* mutator.reconcile({
+          [instanceId]: { ...entry, unofficialEndpointAccess: "allowed" },
+        });
+        const unofficialOnly = yield* instance!.snapshot.refresh;
+        expect(unofficialOnly.usageLimits?.resetCredits).toBeUndefined();
+        expect(unofficialOnly.auth.workspaceId).toBeUndefined();
+        expect(usageReads()).toBe(0);
+
         yield* mutator.reconcile({ [instanceId]: { ...entry, usageAccess: "allowed" } });
         // Granting access keeps the running instance, so its sessions survive.
         expect(yield* registry.getInstance(instanceId)).toBe(instance);
+        const localOnly = yield* instance!.snapshot.refresh;
+        expect(localOnly.auth.workspaceId).toBe("fake-org");
+        // Reset credits send the sign-in to Anthropic, so they wait for their own switch.
+        expect(localOnly.usageLimits?.resetCredits).toBeUndefined();
+        expect(usageReads()).toBe(0);
+
+        yield* mutator.reconcile({
+          [instanceId]: { ...entry, usageAccess: "allowed", unofficialEndpointAccess: "allowed" },
+        });
+        expect(yield* registry.getInstance(instanceId)).toBe(instance);
         const after = yield* instance!.snapshot.refresh;
         expect(after.usageLimits?.resetCredits?.nextCreditId).toBe("grant_a");
-        expect(after.auth.workspaceId).toBe("fake-org");
+
+        // Turning the switch off hides the credits and stops redemption.
+        const readsBeforeRevoke = usageReads();
+        yield* mutator.reconcile({
+          [instanceId]: { ...entry, usageAccess: "allowed", unofficialEndpointAccess: "denied" },
+        });
+        yield* instance!.snapshot.refreshUsage!({ fresh: true });
+        expect((yield* instance!.snapshot.getSnapshot).usageLimits?.resetCredits).toBeUndefined();
+        expect(yield* instance!.consumeResetCredit!(undefined)).toBe("noCredit");
+        expect(usageReads()).toBe(readsBeforeRevoke);
+        expect(yield* (yield* FileSystem.FileSystem).exists(marker)).toBe(false);
       }).pipe(Effect.provideService(HostProcess.Platform, "linux"), Effect.provide(layerTest)),
   );
 

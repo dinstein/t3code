@@ -47,7 +47,7 @@ Open **Settings â†’ Environments**, select the machine, and choose **Details**â€
 
 ## Will I get banned for using my subscription?
 
-No. T3 Code stays within the TOS of Claude Code, Codex, Google Antigravity, Grok Build, and official ACP bindings.
+T3 Code stays within the TOS of Claude Code, Codex, Google Antigravity, Grok Build, and official ACP bindings. The one exception is the optional **Unofficial endpoints** switch for Claude reset credits, which is off by default and which Anthropic's terms may not allow; see [Usage](./usage.md#understand-your-usage).
 
 ## Can I add a bunch of accounts for one provider?
 

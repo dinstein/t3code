@@ -5,12 +5,7 @@ import { T } from "gt-react";
 export function UsageAccessReads({ driver }: { readonly driver: ProviderDriverKind }) {
   switch (driver) {
     case "claudeAgent":
-      return (
-        <T>
-          Reads its session history, and its sign-in to match limits to your account and ask
-          Anthropic for your reset credits.
-        </T>
-      );
+      return <T>Reads its session history, and its sign-in to match limits to your account.</T>;
     case "opencode":
       return <T>Reads its usage database, and its Go key to ask OpenCode for your Go limits.</T>;
     case "antigravity":
@@ -20,4 +15,17 @@ export function UsageAccessReads({ driver }: { readonly driver: ProviderDriverKi
     default:
       return <T>Reads its session history.</T>;
   }
+}
+
+/**
+ * What turning on unofficial endpoints means, then what it enables for this agent; null for
+ * drivers that use no undocumented vendor APIs.
+ */
+export function unofficialEndpointsDescription(driver: ProviderDriverKind) {
+  return driver === "claudeAgent" ? (
+    <T>
+      Lets T3 Code send this agent's saved sign-in to vendor APIs that aren't publicly documented,
+      which the vendor's terms may not allow. For Claude, this shows and redeems your reset credits.
+    </T>
+  ) : null;
 }

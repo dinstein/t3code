@@ -129,6 +129,11 @@ export interface ProviderDriverCreateInput<Config> {
    * allowed. Read it on each probe: it changes without recreating the instance.
    */
   readonly usageAccess?: Effect.Effect<boolean>;
+  /**
+   * Whether the user lets T3 send a sign-in or key to the vendor's undocumented usage endpoints.
+   * Absent means not allowed. Read it on each probe, like `usageAccess`.
+   */
+  readonly unofficialEndpointAccess?: Effect.Effect<boolean>;
   readonly config: Config;
 }
 

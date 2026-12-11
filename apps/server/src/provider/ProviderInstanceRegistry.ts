@@ -76,10 +76,11 @@ const withoutPresentation = ({
   displayName: _displayName,
   accentColor: _accentColor,
   usageAccess: _usageAccess,
+  unofficialEndpointAccess: _unofficialEndpointAccess,
   ...runtime
 }: ProviderInstanceConfig) => runtime;
 
-// Labels and the usage access grant must not stop the instance's sessions; drivers read the grant live.
+// Labels and usage access grants must not stop the instance's sessions; drivers read the grants live.
 const runtimeEqual = (a: ProviderInstanceConfig, b: ProviderInstanceConfig): boolean =>
   Equal.equals(withoutPresentation(a), withoutPresentation(b));
 
@@ -379,6 +380,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
 
   const childScope = yield* Scope.fork(parentScope);
   let usageAccess = entry.usageAccess === "allowed";
+  let unofficialEndpointAccess = entry.unofficialEndpointAccess === "allowed";
 
   const createResult = yield* driver
     .create({
@@ -388,6 +390,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
       environment: secrets.environment,
       enabled,
       usageAccess: Effect.sync(() => usageAccess),
+      unofficialEndpointAccess: Effect.sync(() => unofficialEndpointAccess),
       config:
         secrets.config.length === 0
           ? typedConfig
@@ -429,6 +432,7 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
   const setLiveEntry = (next: ProviderInstanceConfig) => {
     setPresentation(next);
     usageAccess = next.usageAccess === "allowed";
+    unofficialEndpointAccess = next.unofficialEndpointAccess === "allowed";
   };
   return {
     kind: "live" as const,
@@ -531,7 +535,10 @@ const makeReconcile = <R>(input: {
             existing.setPresentation(entry);
             builtEntries.set(instanceId, { ...existing, entry });
             presentationChanged = true;
-            if (existing.entry.usageAccess !== entry.usageAccess) {
+            if (
+              existing.entry.usageAccess !== entry.usageAccess ||
+              existing.entry.unofficialEndpointAccess !== entry.unofficialEndpointAccess
+            ) {
               const { snapshot } = existing.instance;
               // The user changed access, so read now instead of waiting out a provider's interval.
               yield* (snapshot.refreshUsage?.({ fresh: true }) ?? snapshot.refresh).pipe(

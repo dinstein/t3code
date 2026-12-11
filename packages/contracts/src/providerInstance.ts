@@ -71,7 +71,7 @@ export type ResolvedProviderInstanceEnvironment = ReadonlyArray<
   Omit<ProviderInstanceEnvironmentVariable, "value"> & { readonly value: string }
 >;
 
-/** Whether T3 may read this provider's local usage files and sign-in. Unset means not asked yet. */
+/** A user's answer to a usage permission on one instance. Unset means no answer was given. */
 export const ProviderUsageAccess = Schema.Literals(["allowed", "denied"]);
 export type ProviderUsageAccess = typeof ProviderUsageAccess.Type;
 
@@ -82,7 +82,14 @@ export const ProviderInstanceConfig = Schema.Struct({
   accentColor: Schema.optional(TrimmedNonEmptyString),
   environment: Schema.optionalKey(ProviderInstanceEnvironment),
   enabled: Schema.optionalKey(Schema.Boolean),
+  /** Whether T3 may read this provider's local usage files and sign-in. Unset is asked about. */
   usageAccess: Schema.optionalKey(ProviderUsageAccess),
+  /**
+   * Whether T3 may send a sign-in or key to the vendor's undocumented usage endpoints. Unset means
+   * off and is never asked about: unlike `usageAccess`, it carries terms-of-service risk. Reading
+   * that sign-in still needs `usageAccess`.
+   */
+  unofficialEndpointAccess: Schema.optionalKey(ProviderUsageAccess),
   config: Schema.optionalKey(Schema.Unknown),
 });
 export type ProviderInstanceConfig = typeof ProviderInstanceConfig.Type;
